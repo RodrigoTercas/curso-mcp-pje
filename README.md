@@ -46,6 +46,18 @@ completo, abra de novo e peça "teste a conexão com o PJe".
 
 Para trocar a senha ou cadastrar a chave mais tarde, peça "abra o cofre do PJe".
 
+## Guias em PDF
+
+Um ebook por sistema, com o passo a passo da instalação, o texto completo do
+comando de instalação e do de desinstalação (com link e QR code), o cofre, os
+primeiros pedidos ao Claude e o que fazer se algo der errado:
+
+- [Guia para Windows](ebooks/Guia-Claude-PJe-Windows.pdf)
+- [Guia para Mac](ebooks/Guia-Claude-PJe-Mac.pdf)
+
+O texto do comando copiado do PDF é idêntico ao destas páginas. Se o leitor de
+PDF partir alguma palavra ao colar, copie o comando da página publicada.
+
 ## Segurança: leia antes de usar
 
 - O cofre são arquivos de texto na pasta do usuário (`.pje_usuario`,
