@@ -44,7 +44,7 @@ def main() -> int:
     for nome in ("COMANDO-WINDOWS.md", "COMANDO-MAC.md"):
         doc = AQUI / nome
         t = doc.read_text(encoding="utf-8")
-        t, a = re.subn(r"pje-tjma-curso/[^/\s]+/instalar\.py", f"pje-tjma-curso/{versao}/instalar.py", t)
+        t, a = re.subn(r"curso-mcp-pje/[^/\s]+/instalar\.py", f"curso-mcp-pje/{versao}/instalar.py", t)
         t, b = re.subn(r"\b[0-9a-fA-F]{64}\b", selo, t)
         if not (a and b):
             sys.exit(f"{nome}: não achei o endereço do instalador ou o SHA-256 para atualizar")
@@ -53,7 +53,7 @@ def main() -> int:
     # O comando de desinstalar baixa o desinstalar.py da mesma tag.
     doc = AQUI / "COMANDO-DESINSTALAR.md"
     t = doc.read_text(encoding="utf-8")
-    t, a = re.subn(r"pje-tjma-curso/[^/\s]+/desinstalar\.py", f"pje-tjma-curso/{versao}/desinstalar.py", t)
+    t, a = re.subn(r"curso-mcp-pje/[^/\s]+/desinstalar\.py", f"curso-mcp-pje/{versao}/desinstalar.py", t)
     t, b = re.subn(r"\b[0-9a-fA-F]{64}\b", sha(AQUI / "desinstalar.py"), t)
     if not (a and b):
         sys.exit("COMANDO-DESINSTALAR.md: não achei o endereço do desinstalador ou o SHA-256")

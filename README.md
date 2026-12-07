@@ -113,7 +113,7 @@ cofre e não toca no navegador.
 
 ## Publicar (para o professor)
 
-O comando baixa o pacote de `github.com/RodrigoTercas/pje-tjma-curso`, numa
+O comando baixa o pacote de `github.com/RodrigoTercas/curso-mcp-pje`, numa
 versão fixa. Para publicar ou atualizar:
 
 1. `./atualizar.sh` (copia do servidor de produção só o código) e, se as

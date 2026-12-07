@@ -18,7 +18,7 @@ o mesmo comando outra vez, para a pasta sair.
 ## Windows
 
 ```text
-Desinstale deste computador com Windows os servidores do PJe instalados pelo pacote pje-tjma-curso. Trabalhe um passo de cada vez, mostre o resultado real de cada comando e pare no primeiro erro. Não use privilégio de administrador.
+Desinstale deste computador com Windows os servidores do PJe instalados pelo pacote curso-mcp-pje. Trabalhe um passo de cada vez, mostre o resultado real de cada comando e pare no primeiro erro. Não use privilégio de administrador.
 
 Regras:
 - Não abra nem leia os arquivos .pje_usuario, .pje_senha e .pje_totp.secret. Não faça login no PJe nem chame ferramentas do PJe.
@@ -30,7 +30,7 @@ Passo 1 — pergunte-me antes de executar qualquer coisa, e espere a resposta
 
 Passo 2 — baixar e conferir o desinstalador
     $f = Join-Path $env:TEMP "desinstalar_pje.py"
-    Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/RodrigoTercas/pje-tjma-curso/v3/desinstalar.py" -OutFile $f
+    Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/RodrigoTercas/curso-mcp-pje/v3/desinstalar.py" -OutFile $f
     (Get-FileHash $f -Algorithm SHA256).Hash
 O valor tem de ser este, sem diferença de maiúsculas ou minúsculas:
     71fbd1fddcd32f0b751b511d68fb9704bdd55ad1a58451226dc2833607adb5e2
@@ -52,7 +52,7 @@ Passo 4 — conforme o resultado
 ## macOS
 
 ```text
-Desinstale deste Mac os servidores do PJe instalados pelo pacote pje-tjma-curso. Trabalhe um passo de cada vez, mostre o resultado real de cada comando e pare no primeiro erro. Não use sudo.
+Desinstale deste Mac os servidores do PJe instalados pelo pacote curso-mcp-pje. Trabalhe um passo de cada vez, mostre o resultado real de cada comando e pare no primeiro erro. Não use sudo.
 
 Regras:
 - Não abra nem leia os arquivos ~/.pje_usuario, ~/.pje_senha e ~/.pje_totp.secret. Não faça login no PJe nem chame ferramentas do PJe.
@@ -62,7 +62,7 @@ Passo 1 — pergunte-me antes de executar qualquer coisa, e espere a resposta
 "Quer apagar também o cofre (usuário, senha e chave do autenticador gravados)?" Explique que, se eu for refazer a instalação diante de outras pessoas ou gravando a tela, o melhor é MANTER o cofre, para não digitar credenciais na frente de ninguém.
 
 Passo 2 — baixar e conferir o desinstalador
-    d=$(mktemp -d) && curl -fsSL https://raw.githubusercontent.com/RodrigoTercas/pje-tjma-curso/v3/desinstalar.py -o "$d/desinstalar_pje.py" && shasum -a 256 "$d/desinstalar_pje.py"
+    d=$(mktemp -d) && curl -fsSL https://raw.githubusercontent.com/RodrigoTercas/curso-mcp-pje/v3/desinstalar.py -o "$d/desinstalar_pje.py" && shasum -a 256 "$d/desinstalar_pje.py"
 O valor tem de ser este:
     71fbd1fddcd32f0b751b511d68fb9704bdd55ad1a58451226dc2833607adb5e2
 Se for diferente, PARE: não execute o arquivo e me avise.

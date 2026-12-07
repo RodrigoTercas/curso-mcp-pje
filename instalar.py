@@ -39,7 +39,7 @@ import urllib.request
 import zipfile
 
 VERSAO = "v3"
-ORIGEM_PADRAO = f"https://github.com/RodrigoTercas/pje-tjma-curso/archive/refs/tags/{VERSAO}.zip"
+ORIGEM_PADRAO = f"https://github.com/RodrigoTercas/curso-mcp-pje/archive/refs/tags/{VERSAO}.zip"
 # >>> integridade: SHA-256 de cada arquivo instalado; gerado por selar.py, não edite à mão.
 INTEGRIDADE = {
     "servidor/server.py": "270a71bae05921b150b2f7accb1086ff00b5c1ef0060ed7bccc5b9da3b9f4cb7",

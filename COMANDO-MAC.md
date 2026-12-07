@@ -29,7 +29,7 @@ Mostre a versão usando o caminho absoluto, sem til (o til não funciona entre a
 
 Passo 2 — instalador
 Baixe o instalador para uma pasta temporária só sua e mostre a impressão digital (SHA-256) do arquivo:
-    d=$(mktemp -d) && curl -fsSL https://raw.githubusercontent.com/RodrigoTercas/pje-tjma-curso/v3/instalar.py -o "$d/instalar_pje.py" && shasum -a 256 "$d/instalar_pje.py"
+    d=$(mktemp -d) && curl -fsSL https://raw.githubusercontent.com/RodrigoTercas/curso-mcp-pje/v3/instalar.py -o "$d/instalar_pje.py" && shasum -a 256 "$d/instalar_pje.py"
 O valor tem de ser este:
     16e2fdeff2644eeb7d6fd035dd28f3d0cfa7680a5dbe11bd93eaa6178e25d0b4
 Se for diferente, PARE: não execute o arquivo e me avise. Se for igual, pergunte-me, esperando a resposta: "Qual é o seu tribunal? Diga a sigla, por exemplo TJMA, TJBA, TRF1, TRE-MA ou TSE." Depois mostre as opções desse tribunal, com tempo limite de 10 minutos (na primeira vez ele baixa o Python e as bibliotecas):

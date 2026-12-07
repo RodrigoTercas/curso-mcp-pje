@@ -37,7 +37,7 @@ Daqui em diante chame o uv sempre por esse caminho completo.
 Passo 2 — instalador
 Baixe o instalador e mostre a impressão digital (SHA-256) do arquivo:
     $f = Join-Path $env:TEMP "instalar_pje.py"
-    Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/RodrigoTercas/pje-tjma-curso/v3/instalar.py" -OutFile $f
+    Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/RodrigoTercas/curso-mcp-pje/v3/instalar.py" -OutFile $f
     (Get-FileHash $f -Algorithm SHA256).Hash
 O valor tem de ser este, sem diferença de maiúsculas ou minúsculas:
     16e2fdeff2644eeb7d6fd035dd28f3d0cfa7680a5dbe11bd93eaa6178e25d0b4
