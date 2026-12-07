@@ -1,4 +1,4 @@
-"""MCP Server para integração com o PJe/TJMA 1º grau.
+"""MCP Server para integração com o PJe do CNJ (tribunal definido por PJE_BASE_URL).
 
 Arquitetura de acesso (toda via sessão web autenticada do Chrome):
 - Fila/painel do magistrado: REST pje-legacy (painelUsuario/tarefas).
@@ -9,7 +9,7 @@ Arquitetura de acesso (toda via sessão web autenticada do Chrome):
 - Minutas: geração local a partir da capa + peças + instruções.
 
 O webservice SOAP/MNI clássico (intercomunicacao?wsdl) está bloqueado
-pelo TJMA (HTTP 403); por isso TODA a integração usa o cliente web.
+nos tribunais (HTTP 403); por isso TODA a integração usa o cliente web.
 """
 
 import functools
@@ -27,7 +27,7 @@ except Exception:
 
 from fastmcp import FastMCP
 
-from pje_web_client import PJeWebClient, SessaoPJeExpirada
+from pje_web_client import BASE_URL, TRIBUNAL, PJeWebClient, SessaoPJeExpirada, falha_passageira
 
 logging.basicConfig(
     level=logging.INFO,
@@ -37,7 +37,7 @@ logging.basicConfig(
 logger = logging.getLogger("pje-mcp")
 
 INSTRUCOES = (
-    "Servidor do PJe (TJMA, 1º grau). Antes de ler fila, autos ou peças, chame "
+    f"Servidor do PJe ({TRIBUNAL}, {BASE_URL}). Antes de ler fila, autos ou peças, chame "
     "status_conexao. Resposta iniciada por 🛑 significa que NADA foi lido: não a "
     "trate como fila vazia, processo inexistente ou autos sem peças.\n"
     "Credenciais: nunca peça, aceite ou repita senha, CPF ou chave do autenticador "
@@ -51,7 +51,7 @@ INSTRUCOES = (
     "Assinar e protocolar são atos pessoais do usuário: nunca os execute."
 )
 
-mcp = FastMCP(name="PJe TJMA - 1º Grau", instructions=INSTRUCOES)
+mcp = FastMCP(name=f"PJe {TRIBUNAL}", instructions=INSTRUCOES)
 
 _web_client: Optional[PJeWebClient] = None
 
@@ -112,7 +112,7 @@ def _resolver_id(web: PJeWebClient, numero_ou_id: str) -> tuple[str, str]:
 # ============================================================
 
 
-@mcp.tool()
+@mcp.tool(annotations={"readOnlyHint": True})  # só consulta: não altera nada no PJe
 @_guarda_sessao
 def listar_conclusos(tipo: str = "") -> str:
     """Lista a fila real de conclusos do gabinete, agrupada por tarefa.
@@ -163,7 +163,7 @@ def _fmt_processo_fila(p: dict, i: int) -> str:
     return "\n".join(linhas)
 
 
-@mcp.tool()
+@mcp.tool(annotations={"readOnlyHint": True})  # só consulta: não altera nada no PJe
 @_guarda_sessao
 def listar_processos_bucket(nome_grupo: str, pagina: int = 0) -> str:
     """Lista os processos de um grupo de conclusos (com CNJ, partes, assunto).
@@ -192,7 +192,7 @@ def listar_processos_bucket(nome_grupo: str, pagina: int = 0) -> str:
     return "\n".join(linhas)
 
 
-@mcp.tool()
+@mcp.tool(annotations={"readOnlyHint": True})  # só consulta: não altera nada no PJe
 @_guarda_sessao
 def estatisticas_painel() -> str:
     """Resumo estatístico da fila do gabinete por tipo de ato.
@@ -230,7 +230,7 @@ def estatisticas_painel() -> str:
 # ============================================================
 
 
-@mcp.tool()
+@mcp.tool(annotations={"readOnlyHint": True})  # só consulta: não altera nada no PJe
 @_guarda_sessao
 def consultar_processo(numero_processo: str) -> str:
     """Consulta a capa de um processo pelo número CNJ.
@@ -386,7 +386,7 @@ def baixar_midia(numero_processo: str, id_documento: str) -> str:
             f"tipo no índice: {r.get('tipo') or '—'}{dica}")
 
 
-@mcp.tool()
+@mcp.tool(annotations={"readOnlyHint": True})  # só consulta: não altera nada no PJe
 @_guarda_sessao
 def analisar_processo(numero_processo: str = "", max_pecas: int = 8) -> str:
     """Analisa um processo: capa + índice de peças + conteúdo das principais.
@@ -630,7 +630,7 @@ def _como_restabelecer() -> str:
 
 @mcp.tool()
 def status_conexao() -> str:
-    """Verifica o estado REAL da sessão com o PJe-TJMA.
+    """Verifica o estado REAL da sessão com o PJe.
 
     Não se contenta com a existência de cookies: faz uma chamada autenticada
     à API do painel (a mesma camada que fila, autos e peças usam) e só
@@ -655,9 +655,7 @@ def status_conexao() -> str:
         logger.warning(f"Sessão degradada detectada: {st['diagnostico']}")
         # Rede fora ou PJe com erro 5xx não se conserta logando de novo, e um
         # segundo login reenviaria a senha e o mesmo código do autenticador.
-        import re as _re
-        passageiro = (st["diagnostico"].startswith("erro de rede")
-                      or _re.search(r"HTTP 5\d\d", st["diagnostico"]))
+        passageiro = falha_passageira(st["diagnostico"])
         recuperou = False if passageiro else web._recuperar_sessao()
         st = web.status() if recuperou else st
         if not st["sessao_viva"]:
@@ -681,7 +679,7 @@ def status_conexao() -> str:
 
     import os
     linhas = [
-        "✅ Conexão com o PJe-TJMA ativa (verificada contra a API, não só cookies).",
+        f"✅ Conexão com o PJe ({TRIBUNAL}) ativa (verificada contra a API, não só cookies).",
         f"   Verificação: {st['diagnostico']}",
         f"   Origem da sessão: {st['perfil_chrome']}",
         f"   Cookies na sessão: {st['cookies_session']}",
@@ -758,5 +756,5 @@ def abrir_cofre() -> str:
 
 
 if __name__ == "__main__":
-    logger.info("Iniciando MCP Server PJe/TJMA...")
+    logger.info(f"Iniciando MCP Server PJe ({TRIBUNAL}, {BASE_URL})...")
     mcp.run(transport="stdio")

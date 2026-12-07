@@ -1,7 +1,8 @@
 ---
 name: pje-login
 description: >
-  Entrega uma sessão autenticada no PJe pelo servidor MCP pje-tjma e cuida do
+  Entrega uma sessão autenticada no PJe de qualquer tribunal pelos servidores MCP
+  pje-<tribunal> (pje-tjma, pje-trf1, pje-tre-ma...) e cuida do
   cofre local de credenciais (usuário, senha e chave do autenticador), sempre
   por janela com campos velados e nunca pela conversa. Use antes de ler fila,
   conclusos, autos ou peças, e quando o usuário pedir para "conectar no PJe",
@@ -9,16 +10,23 @@ description: >
   do PJe" ou "cadastrar a chave do autenticador".
 ---
 
-# Login no PJe (servidor pje-tjma)
+# Login no PJe (servidores pje-<tribunal>)
 
 Faz uma coisa só: entregar uma sessão autenticada e confirmada. Não lê autos,
 não minuta e não assina.
 
 ## Como as peças se encaixam
 
-- O servidor MCP `pje-tjma` roda no computador do usuário e faz o login
+- Cada tribunal (e grau) instalado é um servidor MCP próprio, chamado
+  `pje-<tribunal>` (ex.: `pje-tjma`, `pje-trf1`, `pje-trf1-2g`, `pje-tre-ma`), com as
+  mesmas ferramentas. O número CNJ diz o tribunal (campos J.TR, ex.: 8.10 = TJMA,
+  4.01 = TRF1), mas não o grau: com mais de um servidor do mesmo tribunal
+  (`pje-tjma` e `pje-tjma-2g`), use o do grau em que o processo está, pergunte
+  ao usuário se não souber e diga sempre de qual servidor veio a leitura.
+  Chame `status_conexao` só do servidor que vai usar, um de cada vez. Cada um roda no computador do usuário e faz o login
   sozinho, com usuário, senha e o código de 6 dígitos que ele mesmo calcula a
-  partir da chave do autenticador.
+  partir da chave do autenticador. A chave só é usada se o PJe do tribunal
+  pedir o código; em tribunal sem segundo fator, usuário e senha bastam.
 - Essas três informações ficam num cofre local: arquivos na pasta do usuário,
   que só o servidor lê. O login relê o cofre a cada tentativa, então trocar
   uma credencial não exige reiniciar nada.
@@ -31,7 +39,8 @@ não minuta e não assina.
 
 Chame `status_conexao`. Se as ferramentas do servidor estiverem adiadas,
 carregue antes: `ToolSearch` com
-`select:mcp__pje-tjma__status_conexao,mcp__pje-tjma__abrir_cofre`.
+`select:mcp__pje-<tribunal>__status_conexao,mcp__pje-<tribunal>__abrir_cofre`, trocando
+`<tribunal>` pelo nome do servidor (na dúvida, `ToolSearch` com a consulta `status_conexao`).
 
 - **✅** → informe a linha de saída (seção final) e siga com a tarefa.
 - **🛑** → nada foi lido. Leia o trecho `origem:` da mensagem e vá ao passo 2.
@@ -39,7 +48,7 @@ carregue antes: `ToolSearch` com
 - **A ferramenta não existe** → o servidor não carregou. Não tente login por
   outro meio. Peça ao usuário para encerrar o Claude Desktop por completo
   (no Windows, pelo ícone da bandeja) e abrir de novo; persistindo, o motivo
-  está no arquivo `mcp-server-pje-tjma.log`, na pasta de logs do Claude, e
+  está no arquivo `mcp-server-pje-<tribunal>.log`, na pasta de logs do Claude, e
   em Configurações > Desenvolvedor.
 
 ### 2. Identificar o elo quebrado
@@ -50,9 +59,11 @@ carregue antes: `ToolSearch` com
 | `DESLIGADO` | O cofre está completo, mas o login automático não foi ligado. | É decisão do usuário: `abrir_cofre` e marcar "Ativar login automático". |
 | `recusados pelo Keycloak` | Usuário ou senha não conferem. A mesma mensagem aparece se a conta estiver em bloqueio temporário. | Não repetir. `abrir_cofre` para regravar; depois `status_conexao` uma vez. |
 | `recusou o código TOTP` | Senha certa; ou o relógio do computador está errado, ou a chave do cofre não é a do autenticador cadastrado na conta. | Primeiro conferir o relógio (data, hora e fuso automáticos). Só se estiver certo, recadastrar o autenticador (passo 3). Depois, regravar a chave no cofre libera a trava. |
+| `o PJe pede o código do aplicativo autenticador e não há chave` | Senha certa; este tribunal exige o segundo fator e o cofre não tem a chave. | Passo 3 (cadastrar o autenticador e gravar a chave). |
 | `senha aceita, mas a página seguinte não pede código` | A conta ainda não tem aplicativo autenticador cadastrado, ou o SSO exige outra ação. | Cadastrar o autenticador (passo 3) ou concluir a ação no navegador. |
 | `trava de proteção` | Uma tentativa anterior falhou e o servidor parou de insistir para não bloquear a conta. | Não insistir. Regravar a credencial no cofre libera a trava. |
-| `NÃO TENTADO — sem acesso ao SSO`, `formulário ... não encontrado` ou `não é do SSO do PJe` | Rede, proxy, portal de acesso da rede ou PJe fora do ar. Nenhuma senha foi enviada. | Conferir a internet e tentar mais tarde. Não mexer no cofre. |
+| `NÃO TENTADO — sem acesso ao SSO`, `NÃO TENTADO — falha passageira`, `formulário ... não encontrado` ou `NÃO TENTADO — a página de login não é do SSO` | Rede, proxy, portal de acesso da rede ou PJe fora do ar. Nenhuma senha foi enviada. | Conferir a internet e tentar mais tarde. Não mexer no cofre. |
+| `tentativa não concluída` | A senha foi enviada e aceita, mas o passo seguinte falhou (SSO com erro, ou formulário do código fora do SSO). | Trava de 30 min só deste tribunal. Conferir rede ou proxy; não mexer no cofre. |
 | qualquer outro texto | Falha fora da credencial (rede no meio do login, SSO com erro, sessão não validada). | Não mexer no cofre nem repetir. Informar o texto literal e tentar mais tarde. |
 
 Diga ao usuário qual elo falhou, com essas palavras. "O login falhou" não é
@@ -113,7 +124,10 @@ informe o elo e pare.
   `~/.pje_auto_login`. No Windows, `~` é `C:\Users\<nome>`. São arquivos de
   texto restritos ao usuário do sistema: não devem ser copiados, sincronizados
   em nuvem nem enviados a ninguém.
-- Servidor: `~/mcp-pje-tjma`.
+- Servidor: `~/mcp-pje` (um só código para todos os tribunais instalados).
+- Cofre: um só para todos os tribunais. O SSO do PJe (sso.cloud.pje.jus.br) é
+  nacional: o mesmo usuário e a mesma senha valem em todos os tribunais que o usam.
+  Por isso uma senha recusada trava o login automático de todos.
 - Na aba Code, que tem terminal, dá para consultar o cofre sem ver valores com
   `uv run --directory <pasta do servidor> python cofre.py --estado`.
 

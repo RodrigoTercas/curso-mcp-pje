@@ -1,4 +1,4 @@
-"""Configuração do MCP Server PJe/TJMA."""
+"""Configuração do MCP Server do PJe."""
 
 import os
 from dotenv import load_dotenv
@@ -90,24 +90,3 @@ def _carregar_totp_secret() -> str:
 
 
 PJE_TOTP_SECRET = _carregar_totp_secret()
-
-# Endpoints WSDL do TJMA 1º grau
-WSDL_URL = os.getenv(
-    "PJE_WSDL_URL",
-    "https://pje.tjma.jus.br/pje/intercomunicacao?wsdl"
-)
-WSDL_URL_V223 = "https://pje.tjma.jus.br/pje/intercomunicacao/v223?wsdl"
-
-# Timeout para requisições SOAP (segundos)
-SOAP_TIMEOUT = int(os.getenv("PJE_TIMEOUT", "60"))
-
-# Código do órgão julgador (configurar conforme sua vara)
-ORGAO_JULGADOR = os.getenv("PJE_ORGAO_JULGADOR", "")
-
-# Tipos de documento comuns no PJe
-TIPOS_DOCUMENTO = {
-    "despacho": 60,
-    "decisao": 3,
-    "sentenca": 2,
-    "ato_ordinatorio": 61,
-}

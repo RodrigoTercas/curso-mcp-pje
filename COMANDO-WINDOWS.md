@@ -5,6 +5,8 @@
 - Você precisa de um plano do Claude que tenha a aba **Code** e de uma sessão **Local** (o ambiente aparece ao lado do campo de mensagem).
 - No seletor de modo, ao lado do botão de enviar, escolha o modo que **pede permissão a cada comando** e aprove um por um.
 - Tenha em mãos o usuário e a senha com que você entra no PJe. Quem só entra por certificado ou token não consegue usar este login.
+- Saiba a sigla do seu tribunal (ex.: TJBA, TRF1, TRE-MA). A lista completa está no README, seção Tribunais. A Justiça do Trabalho (PJe-JT) e os tribunais que usam e-SAJ, eproc ou Projudi ficam de fora.
+- Sessões na nuvem não alcançam o PJe nem o cofre: se o Claude disser que roda num servidor remoto ou que a rede bloqueou o PJe, a sessão não é Local.
 - Se for gravar a tela, preencha o cofre antes, fora da gravação (veja o README).
 
 ## O comando
@@ -12,7 +14,7 @@
 Copie tudo o que está dentro do bloco abaixo e cole no chat da aba Code.
 
 ```text
-Instale e configure o acesso ao PJe (TJMA, 1º grau) neste computador com Windows, para uso no Claude Desktop. Trabalhe um passo de cada vez, mostre o resultado real de cada comando e pare no primeiro erro, explicando o que aconteceu. Não use privilégio de administrador e não altere políticas do Windows.
+Instale e configure o acesso ao PJe do meu tribunal neste computador com Windows, para uso no Claude Desktop. Trabalhe um passo de cada vez, mostre o resultado real de cada comando e pare no primeiro erro, explicando o que aconteceu. Não use privilégio de administrador e não altere políticas do Windows.
 
 Regras que valem para a tarefa inteira:
 - Nunca peça, leia, exiba nem grave minha senha, meu usuário ou a chave do meu autenticador. Sou eu quem digita esses dados, numa janela com campos velados que você vai abrir no passo 3. Se eu colar alguma credencial aqui no chat, não a use e me avise.
@@ -35,14 +37,18 @@ Daqui em diante chame o uv sempre por esse caminho completo.
 Passo 2 — instalador
 Baixe o instalador e mostre a impressão digital (SHA-256) do arquivo:
     $f = Join-Path $env:TEMP "instalar_pje.py"
-    Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/RodrigoTercas/pje-tjma-curso/v2/instalar.py" -OutFile $f
+    Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/RodrigoTercas/pje-tjma-curso/v3/instalar.py" -OutFile $f
     (Get-FileHash $f -Algorithm SHA256).Hash
 O valor tem de ser este, sem diferença de maiúsculas ou minúsculas:
-    635a60430ebec6721f2a6347344e32d12cb86b070c986a3a369e24eb232469b4
-Se for diferente, PARE: não execute o arquivo e me avise. Se for igual, execute-o com tempo limite de 10 minutos (na primeira vez ele baixa o Python e as bibliotecas):
+    16e2fdeff2644eeb7d6fd035dd28f3d0cfa7680a5dbe11bd93eaa6178e25d0b4
+Se for diferente, PARE: não execute o arquivo e me avise. Se for igual, pergunte-me, esperando a resposta: "Qual é o seu tribunal? Diga a sigla, por exemplo TJMA, TJBA, TRF1, TRE-MA ou TSE." Depois mostre as opções desse tribunal, com tempo limite de 10 minutos (na primeira vez ele baixa o Python e as bibliotecas):
     $env:UV_NATIVE_TLS = "1"; $env:UV_SYSTEM_CERTS = "1"; $env:UV_PYTHON_PREFERENCE = "only-managed"
-    & "<caminho completo do uv.exe>" run (Join-Path $env:TEMP "instalar_pje.py")
-Ele confere a integridade do pacote, copia o servidor para a pasta mcp-pje-tjma dentro da minha pasta de usuário, roda um autoteste que não faz login, registra o servidor "pje-tjma" na configuração do Claude Desktop (guardando cópia de segurança) e instala a skill pje-login. Mostre-me as linhas OK, AVISO e ERRO. Se houver ERRO, pare aqui. Guarde o valor de "pasta_do_servidor" que aparece no final.
+    & "<caminho completo do uv.exe>" run (Join-Path $env:TEMP "instalar_pje.py") --listar --tribunal <SIGLA>
+Mostre-me as opções e pergunte qual grau eu uso (a coluna --grau; ex.: 1g, 2g, turma_recursal). Se o tribunal só tiver uma opção, confirme-a comigo. Se a opção estiver na parte "NAO conferido", avise que o endereço é oficial mas não foi testado e pode não funcionar, e pergunte se quero seguir. Se atuo em mais de um tribunal ou grau, comece por um; depois repetimos esta parte para cada outro. Se o meu tribunal não aparecer, explique que a lista só traz tribunais cujo PJe tem a mesma base técnica; a Justiça do Trabalho (PJe-JT) e os tribunais que usam e-SAJ, eproc ou Projudi ficam de fora. Se mesmo assim eu disser que meu tribunal usa PJe, peça o link do PJe no site do tribunal (o que termina em /login.seam) ou o endereço que aparece no navegador depois de logado, cortado antes de /Painel, /ng2 ou /home.seam, e um nome curto diferente dos servidores já instalados, e use --base e --nome no lugar de --tribunal e --grau, avisando que esse endereço não foi conferido.
+Com a minha resposta, instale:
+    $env:UV_NATIVE_TLS = "1"; $env:UV_SYSTEM_CERTS = "1"; $env:UV_PYTHON_PREFERENCE = "only-managed"
+    & "<caminho completo do uv.exe>" run (Join-Path $env:TEMP "instalar_pje.py") --tribunal <SIGLA> --grau <GRAU>
+Ele confere a integridade do pacote, copia o servidor para a pasta mcp-pje dentro da minha pasta de usuário, roda um autoteste que não faz login, registra o servidor "pje-<tribunal>" na configuração do Claude Desktop (guardando cópia de segurança) e instala a skill pje-login. Se houver uma instalação anterior só do TJMA, ela é migrada para a pasta nova. Mostre-me as linhas OK, AVISO e ERRO. Se houver ERRO, pare aqui. Guarde os valores de "servidor" e "pasta_do_servidor" que aparecem no final.
 
 Passo 3 — cofre (sou eu quem digita)
 Antes de abrir a janela, explique-me em poucas linhas:
@@ -64,7 +70,7 @@ Passo 5 — o que eu faço em seguida
 Explique-me, em lista curta:
 1. Agora, sem mexer em mais nada: sair do Claude Desktop por completo (ícone do Claude na bandeja, perto do relógio, opção de sair; se sobrar processo, encerrar pelo Gerenciador de Tarefas) e abrir de novo. Só fechar a janela não basta.
 2. Depois de reabrir, no Chat ou numa sessão Local da aba Code, pedir: "teste a conexão com o PJe".
-3. Se o servidor não aparecer: em Configurações > Desenvolvedor deve constar "pje-tjma"; o motivo de uma falha fica no arquivo mcp-server-pje-tjma.log, na pasta de logs do Claude ("$env:APPDATA\Claude\logs"). Se a entrada tiver sumido da configuração, rodar de novo o passo 2 e sair do aplicativo em seguida.
+3. Se o servidor não aparecer: em Configurações > Desenvolvedor deve constar o servidor "pje-<tribunal>" instalado; o motivo de uma falha fica no arquivo mcp-server-pje-<tribunal>.log, na pasta de logs do Claude ("$env:APPDATA\Claude\logs"). Se a entrada tiver sumido da configuração, rodar de novo o passo 2 e sair do aplicativo em seguida.
 4. Para trocar a senha ou cadastrar a chave depois, pedir: "abra o cofre do PJe". Essa janela não tem limite de tempo. Se eu estiver cadastrando o autenticador, só peço o teste de conexão depois de confirmar o código no PJe.
 5. A skill pje-login já vale na aba Code. Para o Chat e o Cowork, enviar o arquivo pje-login.zip, que está na pasta do servidor, em Personalizar > Skills.
 6. No Cowork o servidor pode não aparecer: a documentação só garante o Chat e as sessões locais da aba Code. Testar lá antes de contar com isso.

@@ -29,7 +29,7 @@ def main() -> int:
         sys.exit("uso: python3 selar.py v1   (a versão é a tag que será publicada)")
     versao = sys.argv[1]
 
-    arquivos = [f"servidor/{nome}" for nome in instalar.CODIGO] + ["skill/pje-login/SKILL.md"]
+    arquivos = [f"servidor/{nome}" for nome in instalar.CODIGO] + ["skill/pje-login/SKILL.md", instalar.CATALOGO]
     tabela = json.dumps({a: sha(AQUI / a) for a in arquivos}, indent=4)
 
     alvo = AQUI / "instalar.py"
@@ -49,6 +49,15 @@ def main() -> int:
         if not (a and b):
             sys.exit(f"{nome}: não achei o endereço do instalador ou o SHA-256 para atualizar")
         doc.write_bytes(t.encode("utf-8"))
+
+    # O comando de desinstalar baixa o desinstalar.py da mesma tag.
+    doc = AQUI / "COMANDO-DESINSTALAR.md"
+    t = doc.read_text(encoding="utf-8")
+    t, a = re.subn(r"pje-tjma-curso/[^/\s]+/desinstalar\.py", f"pje-tjma-curso/{versao}/desinstalar.py", t)
+    t, b = re.subn(r"\b[0-9a-fA-F]{64}\b", sha(AQUI / "desinstalar.py"), t)
+    if not (a and b):
+        sys.exit("COMANDO-DESINSTALAR.md: não achei o endereço do desinstalador ou o SHA-256")
+    doc.write_bytes(t.encode("utf-8"))
 
     print(f"selado como {versao}: {len(arquivos)} arquivos na tabela de integridade")
     print(f"SHA-256 de instalar.py: {selo}")

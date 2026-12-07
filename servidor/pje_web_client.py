@@ -1,8 +1,11 @@
-"""Cliente Web para o PJe/TJMA — via requests + cookies do Chrome.
+"""Cliente Web para o PJe do CNJ — via requests + cookies do Chrome ou cofre.
+
+O tribunal vem de PJE_BASE_URL (padrão: TJMA, 1º grau); o resto é igual em
+qualquer instalação do PJe 2.x do CNJ.
 
 Estratégia:
-1. O usuário loga manualmente em https://pje.tjma.jus.br/pje no Chrome
-   (completa o 2FA por email).
+1. O usuário loga no PJe do tribunal no Chrome, ou o cliente loga sozinho
+   pelo cofre (usuário, senha e chave do autenticador).
 2. Este cliente lê os cookies da sessão diretamente do perfil do Chrome
    e reaproveita-os numa requests.Session.
 3. Chamamos os endpoints HTTP/REST descobertos via engenharia reversa
@@ -16,6 +19,7 @@ import glob
 import json
 import logging
 import os
+import contextlib
 import re
 import threading
 from dataclasses import dataclass
@@ -33,7 +37,66 @@ logger = logging.getLogger("pje-web")
 # dois logins no Keycloak com o mesmo código TOTP, e o segundo seria recusado.
 _LOGIN_LOCK = threading.RLock()
 
-BASE_URL = "https://pje.tjma.jus.br/pje"
+
+@contextlib.contextmanager
+def _vez_de_logar(espera: float = 90.0):
+    """Um login por credenciais por vez, ENTRE processos (servidor do Claude,
+    ponte do Jarvis, guardião da sessão, rotinas). Rende True com a vez; False
+    se outro processo segurou a vez por mais de `espera` segundos."""
+    import time as _t
+    try:
+        import fcntl
+
+        def travar():
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        def soltar():
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    except ImportError:  # Windows
+        import msvcrt
+
+        def travar():
+            os.lseek(fd, 0, 0)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+
+        def soltar():
+            os.lseek(fd, 0, 0)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+    caminho = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".pje_login.lock")
+    fd = os.open(caminho, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        limite = _t.time() + espera
+        while True:
+            try:
+                travar()
+                break
+            except OSError:
+                if _t.time() > limite:
+                    yield False
+                    return
+                _t.sleep(0.5)
+        try:
+            yield True
+        finally:
+            soltar()
+    finally:
+        os.close(fd)
+
+from urllib.parse import urlparse as _urlparse
+
+# Tribunal e grau: PJE_BASE_URL é o endereço do PJe até o contexto da aplicação,
+# como na barra do navegador antes de /login.seam (ex.: https://pje1g.trf1.jus.br/pje).
+BASE_URL = (os.getenv("PJE_BASE_URL") or "https://pje.tjma.jus.br/pje").strip().rstrip("/")
+if BASE_URL.endswith("/login.seam"):
+    BASE_URL = BASE_URL[: -len("/login.seam")]
+# Só https num host .jus.br e caminho simples: barra invertida, consulta ou
+# fragmento fariam a senha ir para outro lugar.
+_BASE_VALIDA = re.compile(r"https://[a-z0-9.-]+\.jus\.br(:\d+)?(/[A-Za-z0-9._~/-]*)?")
+PJE_HOST = ((_urlparse(BASE_URL).hostname or "").lower()
+            if _BASE_VALIDA.fullmatch(BASE_URL) else "")
+# Nome para as mensagens, ex.: "TRF1 - 1º grau".
+TRIBUNAL = (os.getenv("PJE_TRIBUNAL") or (
+    "TJMA - 1º grau" if PJE_HOST == "pje.tjma.jus.br" else PJE_HOST)).strip()
 HOME_URL = f"{BASE_URL}/home.seam"
 LOGIN_URL = f"{BASE_URL}/login.seam"
 
@@ -62,19 +125,25 @@ DOC_DOWNLOAD_URL = f"{BASE_URL}/seam/resource/rest/pje-legacy/documento/download
 AUTOS_URL = f"{BASE_URL}/Processo/ConsultaProcesso/Detalhe/listAutosDigitais.seam"
 # Editor de minuta do PJe (TinyMCE+JSF). Abre o ato para o magistrado
 # escrever/revisar e ASSINAR — o salvar/assinar é feito na UI validada do PJe.
-# TIPO_EDITOR do TJMA = "TN" (confirmado na sessão; configurável por tribunal).
-TIPO_EDITOR = "TN"
+# TIPO_EDITOR vem de pjePayload.CONSTANTES.TIPO_EDITOR; no TJMA é "TN".
+TIPO_EDITOR = (os.getenv("PJE_TIPO_EDITOR") or "TN").strip()
 EDITOR_MINUTA_URL = (
     f"{BASE_URL}/Processo/Fluxo/AtividadesLote/minutarLotePainelNovo{TIPO_EDITOR}.seam"
 )
 
-COOKIE_DOMAINS = [
-    "pje.tjma.jus.br",
-    "sso.cloud.pje.jus.br",
-    "cloud.pje.jus.br",
-    "pje.jus.br",
-    "tjma.jus.br",
-]
+def _dominio_do_tribunal(host: str) -> str:
+    """tjma.jus.br a partir de pje.tjma.jus.br; trf1.jus.br a partir de pje1g.trf1.jus.br."""
+    partes = host.split(".")
+    return ".".join(partes[-3:]) if host.endswith(".jus.br") and len(partes) >= 3 else host
+
+
+# Domínios cujos cookies e formulários de login são aceitos: o do PJe, o do
+# tribunal, o SSO nacional do PJe e os que PJE_SSO_HOSTS acrescentar.
+COOKIE_DOMAINS = list(dict.fromkeys(
+    [PJE_HOST, "sso.cloud.pje.jus.br", "cloud.pje.jus.br", "pje.jus.br",
+     _dominio_do_tribunal(PJE_HOST)]
+    + [h.strip().lower() for h in os.getenv("PJE_SSO_HOSTS", "").split(",") if h.strip()]
+) if PJE_HOST else [])
 
 CNJ_REGEX = re.compile(r"\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}")
 
@@ -134,6 +203,9 @@ def _user_agent() -> str:
 # marca em disco uma senha errada volta ao Keycloak a cada execução — que é
 # exatamente como se bloqueia a conta do magistrado.
 CRED_COOLDOWN_FILE = os.path.join(os.path.dirname(__file__), ".pje_cred_cooldown")
+# Falha que não é recusa da credencial (rede, chave ausente, painel que não
+# valida) é deste endereço: não deve travar os outros tribunais do mesmo cofre.
+CRED_COOLDOWN_LOCAL = None  # definido abaixo, junto do cache de sessão
 CRED_COOLDOWN = 1800  # 30 min
 # Credencial RECUSADA (senha ou TOTP) não melhora com o tempo. A trava, nesse
 # caso, só cai quando a credencial for regravada em disco (ver
@@ -141,25 +213,32 @@ CRED_COOLDOWN = 1800  # 30 min
 TRAVA_CREDENCIAL_RECUSADA = 10 * 365 * 86400
 
 
+def falha_passageira(diagnostico: str) -> bool:
+    """Rede fora ou PJe com erro 5xx: logar de novo não conserta e gastaria senha."""
+    return diagnostico.startswith("erro de rede") or bool(re.search(r"HTTP 5\d\d", diagnostico))
+
+
 def auto_login_habilitado() -> bool:
     """O login autônomo por CPF+senha+TOTP está habilitado pelo magistrado?"""
     return os.path.exists(AUTO_LOGIN_FLAG)
 
 
-def cred_bloqueado_ate() -> float:
+def cred_bloqueado_ate(caminho: Optional[str] = None) -> float:
     """Timestamp até quando novas tentativas de senha estão suspensas.
 
     Credencial gravada DEPOIS da trava a invalida: se o magistrado corrigiu a
     senha, o usuário ou o segredo TOTP, a tentativa seguinte não é insistência
     — é credencial nova, e faria pouco sentido esperar 30 minutos por ela.
     """
+    if caminho is None:
+        return max(cred_bloqueado_ate(CRED_COOLDOWN_FILE), cred_bloqueado_ate(CRED_COOLDOWN_LOCAL))
     try:
-        with open(CRED_COOLDOWN_FILE) as f:
+        with open(caminho) as f:
             ate = float(f.read().strip() or 0)
     except Exception:
         return 0.0
     try:
-        marca = os.path.getmtime(CRED_COOLDOWN_FILE)
+        marca = os.path.getmtime(caminho)
         for arq in ("~/.pje_senha", "~/.pje_usuario", "~/.pje_totp.secret"):
             p = os.path.expanduser(arq)
             if os.path.exists(p) and os.path.getmtime(p) > marca:
@@ -169,24 +248,24 @@ def cred_bloqueado_ate() -> float:
     return ate
 
 
-def travar_credenciais(segundos: int = CRED_COOLDOWN) -> None:
-    """Registra em disco que uma senha foi recusada agora."""
+def travar_credenciais(segundos: int = CRED_COOLDOWN, local: bool = False) -> bool:
+    """Registra em disco a trava; devolve False se não conseguiu gravar."""
     import time as _t
     try:
-        with open(CRED_COOLDOWN_FILE, "w") as f:
+        with open(CRED_COOLDOWN_LOCAL if local else CRED_COOLDOWN_FILE, "w") as f:
             f.write(str(_t.time() + segundos))
+        return True
     except Exception:
-        pass
+        return False
 
 
 def destravar_credenciais() -> None:
     """Limpa a trava — só após um login BEM-SUCEDIDO ou troca de credencial."""
-    try:
-        os.remove(CRED_COOLDOWN_FILE)
-    except FileNotFoundError:
-        pass
-    except Exception:
-        pass
+    for caminho in (CRED_COOLDOWN_FILE, CRED_COOLDOWN_LOCAL):
+        try:
+            os.remove(caminho)
+        except Exception:
+            pass
 
 
 def aceitar_sessao_de_outro_orgao(oj_da_sessao: str) -> bool:
@@ -239,11 +318,17 @@ class SessaoPJeExpirada(RuntimeError):
 # o login PREFERE a sessão neste OJ. 335 = Vara Única de Alcântara. Configurável
 # por env PJE_ORGAO_ALVO. Vazio = aceita qualquer sessão válida.
 import os as _os
-ORGAO_ALVO = _os.getenv("PJE_ORGAO_ALVO", "335").strip()
+ORGAO_ALVO = _os.getenv("PJE_ORGAO_ALVO", "335" if PJE_HOST == "pje.tjma.jus.br" else "").strip()
 
 # Cache local de cookies (ao lado deste arquivo), para a sessão sobreviver
 # a reinícios do servidor MCP sem precisar reler o Chrome toda vez.
-COOKIE_CACHE_FILE = os.path.join(os.path.dirname(__file__), ".pje_session.pkl")
+# Um arquivo por endereço de PJe: vários servidores (um por tribunal ou grau)
+# podem dividir a mesma pasta. O TJMA 1º grau mantém o nome antigo.
+COOKIE_CACHE_FILE = os.path.join(os.path.dirname(__file__), (
+    ".pje_session.pkl" if PJE_HOST == "pje.tjma.jus.br"
+    else f".pje_session.{PJE_HOST}{_urlparse(BASE_URL).path.replace('/', '_')}.pkl"))
+CRED_COOLDOWN_LOCAL = os.path.join(os.path.dirname(__file__), (
+    f".pje_cred_cooldown.{PJE_HOST}{_urlparse(BASE_URL).path.replace('/', '_')}"))
 
 
 @dataclass
@@ -274,7 +359,7 @@ class ProcessoConcluso:
 
 
 class PJeWebClient:
-    """Cliente HTTP do painel do PJe-TJMA com reuso de sessão do Chrome."""
+    """Cliente HTTP do painel do PJe com reuso de sessão do Chrome ou login pelo cofre."""
 
     def __init__(
         self,
@@ -303,6 +388,9 @@ class PJeWebClient:
         self._autos_atual: Optional[str] = None
         self._ultima_recuperacao: float = 0.0
         self._diag_sessao: str = ""
+        # Data do cache de sessão na última vez que ESTE processo o leu ou gravou.
+        # Data diferente = outro processo renovou a sessão (ver _cache_renovado_por_fora).
+        self._cache_mtime: Optional[float] = None
 
     # ------------------------------------------------------------
     # Cookies do Chrome
@@ -350,7 +438,7 @@ class PJeWebClient:
             # Cookies de sessão da aplicação (JSESSIONID e afins) só valem para
             # o host do PJe. Vindos de outros subdomínios do tribunal, são lixo
             # de outras aplicações e confundem o servidor — descarta.
-            if c.name in ("JSESSIONID", "ROUTER_ID") and "pje.tjma.jus.br" not in dominio:
+            if c.name in ("JSESSIONID", "ROUTER_ID") and PJE_HOST not in dominio:
                 continue
             chave = (dominio, c.name)
             atual = candidatos.get(chave)
@@ -444,7 +532,7 @@ class PJeWebClient:
         """Há cookie de sessão do PJe no jar? Evita sondar perfis sem chance."""
         return any(
             c.name in ("JSESSIONID", "KEYCLOAK_IDENTITY")
-            and (c.domain or "").lstrip(".").lower().endswith("pje.tjma.jus.br")
+            and (c.domain or "").lstrip(".").lower().endswith(PJE_HOST)
             for c in self._session.cookies
         )
 
@@ -452,14 +540,24 @@ class PJeWebClient:
     # Cache local de cookies (sobrevive a restart do MCP)
     # ------------------------------------------------------------
 
-    def _salvar_cache_cookies(self) -> None:
+    def _salvar_cache_cookies(self, so_se_meu: bool = False) -> None:
+        """Grava a sessão. so_se_meu: não grava se outro processo gravou uma
+        sessão depois da nossa (fim de chamada lenta não sobrescreve sessão nova)."""
+        if so_se_meu and self._cache_renovado_por_fora():
+            return
         try:
             import pickle
-            # Os cookies valem como a sessão: mesma restrição de acesso do cofre.
-            fd = os.open(COOKIE_CACHE_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            import tempfile
+            # Os cookies valem como a sessão: mesma restrição de acesso do cofre
+            # (mkstemp cria 600 e binário). Grava ao lado e troca de uma vez:
+            # vários processos e threads leem este arquivo.
+            fd, temp = tempfile.mkstemp(dir=os.path.dirname(COOKIE_CACHE_FILE),
+                                        prefix=".pje_session.", suffix=".tmp")
             with os.fdopen(fd, "wb") as f:
                 pickle.dump(list(self._session.cookies), f)
+            os.replace(temp, COOKIE_CACHE_FILE)
             os.chmod(COOKIE_CACHE_FILE, 0o600)
+            self._cache_mtime = os.path.getmtime(COOKIE_CACHE_FILE)
         except Exception as e:
             logger.debug(f"Não salvou cache de cookies: {e}")
 
@@ -468,14 +566,28 @@ class PJeWebClient:
             import pickle
             if not os.path.exists(COOKIE_CACHE_FILE):
                 return False
+            mtime = os.path.getmtime(COOKIE_CACHE_FILE)
+            # pickle: arquivo 600 deste usuário, gravado só pelos processos deste servidor.
             with open(COOKIE_CACHE_FILE, "rb") as f:
                 cookies = pickle.load(f)
             self._session.cookies.clear()
             for c in cookies:
                 self._session.cookies.set_cookie(c)
+            self._cache_mtime = mtime
             return len(self._session.cookies) > 0
         except Exception as e:
             logger.debug(f"Não carregou cache de cookies: {e}")
+            return False
+
+    def _cache_renovado_por_fora(self) -> bool:
+        """Outro processo (guardião da sessão, ponte, rotina) gravou sessão nova?
+
+        Se sim, adotá-la vem antes de logar de novo: o PJe admite uma sessão
+        por usuário, e um login aqui derrubaria a que o outro acabou de abrir.
+        """
+        try:
+            return os.path.getmtime(COOKIE_CACHE_FILE) != self._cache_mtime
+        except OSError:
             return False
 
     # ------------------------------------------------------------
@@ -489,7 +601,8 @@ class PJeWebClient:
         (usuário/senha → código OTP gerado localmente a partir do segredo) e
         estabelece a sessão. É o que permite a conexão "ficar direto".
 
-        Requer PJE_CPF, PJE_SENHA e PJE_TOTP_SECRET configurados.
+        Requer usuário e senha no cofre; a chave do autenticador só é usada se o
+        PJe pedir o código.
         Retorna True se autenticou.
         """
         # Lê o cofre AGORA, não o que havia em disco quando o processo subiu:
@@ -506,7 +619,6 @@ class PJeWebClient:
             nome for nome, valor in (
                 ("nome de usuário (~/.pje_usuario ou PJE_CPF — costuma ser 'CPF.juiz')", PJE_USUARIO),
                 ("senha (~/.pje_senha)", self.senha),
-                ("segredo TOTP (~/.pje_totp.secret)", PJE_TOTP_SECRET),
             ) if not valor
         ]
         if faltando:
@@ -591,6 +703,15 @@ class PJeWebClient:
                     self._auto_login_estado = parada
                     logger.warning(parada)
                     return False
+            elif not PJE_TOTP_SECRET:
+                # A chave é opcional (há tribunais sem segundo fator), mas este
+                # pediu o código: sem a chave, não há o que enviar.
+                self._auto_login_estado = (
+                    "senha aceita, mas o PJe pede o código do aplicativo autenticador e "
+                    "não há chave do autenticador no cofre — grave-a com abrir_cofre"
+                )
+                logger.warning(self._auto_login_estado)
+                return False
             else:
                 form2 = otp_input.find_parent("form")
                 action2 = self._acao_do_sso(r2.url, form2.get("action"))
@@ -603,13 +724,13 @@ class PJeWebClient:
                     return False
                 data2 = {inp.get("name"): (inp.get("value") or "")
                          for inp in form2.find_all("input") if inp.get("name")}
-                # Código gerado a menos de 5 s da virada da janela de 30 s pode
-                # expirar em trânsito e ser recusado, o que conta como tentativa
-                # inválida no Keycloak. Nesses casos, espera a janela seguinte.
+                # Sempre um código de janela nova: o da janela atual pode já ter
+                # sido usado (outro servidor deste cofre, o navegador, um login
+                # anterior deste processo), e código repetido é recusado e trava
+                # a conta. Esperar a virada também evita o código que expira em
+                # trânsito.
                 import time as _tt
-                _resto = 30 - (_tt.time() % 30)
-                if _resto < 5:
-                    _tt.sleep(_resto + 1)
+                _tt.sleep(30 - (_tt.time() % 30) + 1)
                 codigo = pyotp.TOTP(PJE_TOTP_SECRET).now()
                 data2[otp_input.get("name")] = codigo
                 final = sess.post(action2, data=data2, timeout=30, allow_redirects=True)
@@ -738,11 +859,11 @@ class PJeWebClient:
             pass
         return ""
 
-    def login(self, forcar_chrome: bool = False) -> bool:
+    def login(self, forcar_chrome: bool = False, sem_senha: bool = False) -> bool:
         with _LOGIN_LOCK:
-            return self._login(forcar_chrome)
+            return self._login(forcar_chrome, sem_senha)
 
-    def _login(self, forcar_chrome: bool = False) -> bool:
+    def _login(self, forcar_chrome: bool = False, sem_senha: bool = False) -> bool:
         """Estabelece sessão autenticada no PJe, PREFERINDO o órgão-alvo.
 
         O magistrado atua em vários juízos; cada perfil do Chrome pode ter uma
@@ -751,7 +872,8 @@ class PJeWebClient:
         se nenhuma casar, usamos a primeira sessão válida encontrada.
 
         Args:
-            forcar_chrome: ignora o cache e relê direto do Chrome.
+            forcar_chrome: ignora o cache já conhecido e relê direto do Chrome;
+                o cache renovado por outro processo continua valendo.
         """
         if self._logged_in:
             return True
@@ -759,10 +881,14 @@ class PJeWebClient:
         candidatos = []  # (origem, cookies_snapshot)
         self._diag_sessao = ""
 
-        # 1. Cache local (sessão anterior)
-        if not forcar_chrome and self._carregar_cache_cookies():
-            if self._sessao_valida():
+        # 1. Cache local (sessão anterior ou renovada por outro processo)
+        passageira = ""
+        if (not forcar_chrome or self._cache_renovado_por_fora()) and self._carregar_cache_cookies():
+            viva, diag = self._probe_rest()
+            if viva:
                 candidatos.append(("cache", list(self._session.cookies)))
+            elif falha_passageira(diag):
+                passageira = diag
 
         # 2. Cookies de cada perfil do Chrome. PJE_SEM_COOKIES pula a etapa: no
         #    Windows o Chrome cifra os cookies de um jeito que não se lê de fora.
@@ -838,68 +964,97 @@ class PJeWebClient:
         #    TRAVA DE SEGURANÇA: se falhar UMA vez, não tenta de novo por 30 min.
         #    O Keycloak bloqueia a conta após poucas senhas recusadas; nunca
         #    devemos martelá-lo automaticamente.
-        import time as _t
-        self._session.cookies.clear()
-        # DESLIGADO ≠ FALHOU: não anunciar "o login automático falhou" quando ele
-        # sequer foi tentado — isso mandava investigar senha e relógio do Mac por
-        # um problema que era só a trava de habilitação ausente.
-        # O disco governa: é ele que o cofre regravado neutraliza. A marca em
-        # memória só vale de reserva, quando a gravação do arquivo falhou.
-        bloqueado_ate = (
-            cred_bloqueado_ate() if os.path.exists(CRED_COOLDOWN_FILE)
-            else getattr(self, "_cred_bloqueado_ate", 0)
-        )
-        if _t.time() < bloqueado_ate:
-            restante = int((bloqueado_ate - _t.time()) // 60) + 1
-            permanente = restante > 24 * 60
-            prazo = ("até a credencial ser regravada" if permanente
-                     else f"por mais ~{restante} min")
-            saida = ("só cai ao regravar a credencial no cofre" if permanente
-                     else "a trava cai sozinha, ou some ao gravar credencial nova")
+        if passageira or sem_senha:
+            self._session.cookies.clear()
             self._auto_login_estado = (
-                f"login autônomo em trava de proteção {prazo} "
-                f"após uma tentativa que falhou (evita bloqueio da conta no Keycloak); "
-                f"{saida}"
-            )
-        else:
-            self._auto_login_estado = ""
-            if self.login_por_credenciais():
-                self._cred_bloqueado_ate = 0
-                destravar_credenciais()
+                f"login autônomo NÃO TENTADO — falha passageira ao consultar o PJe "
+                f"({passageira}); tente de novo em alguns minutos" if passageira else
+                "login autônomo NÃO TENTADO — chamada sem envio de senha"
+            ) + "; nenhuma senha foi enviada"
+            raise SessaoPJeExpirada(self._auto_login_estado)
+        with _vez_de_logar() as tenho_a_vez:
+            # Enquanto varríamos o Chrome ou esperávamos a vez, outro processo
+            # pode ter logado e gravado a sessão: adotá-la em vez de logar de novo.
+            if self._cache_renovado_por_fora() and self._carregar_cache_cookies() \
+                    and self._sessao_valida():
+                self._perfil_ativo = "cache"
+                self._logged_in = True
+                logger.info("Sessão PJe adotada do cache renovado por outro processo.")
                 return True
-            # Só travar por 30 min se uma senha REALMENTE foi ao Keycloak. Faltar
-            # configuração ou estar desligado não gera tentativa — logo não há
-            # risco de bloqueio de conta e não faz sentido penalizar 30 min.
-            tentou_de_fato = not any(
-                marca in self._auto_login_estado
-                for marca in ("NÃO TENTADO", "DESLIGADO")
-            )
-            if tentou_de_fato:
-                # Reenviar a cada 30 min uma credencial já RECUSADA (como fazia
-                # o monitor agendado) é o caminho do bloqueio da conta. Recusa
-                # de senha ou de TOTP trava até a credencial ser regravada;
-                # falha de rede ou de formulário mantém a trava de 30 min.
-                recusada = any(
-                    m in self._auto_login_estado
-                    for m in ("recusou o código TOTP", "recusados pelo Keycloak")
+            if not tenho_a_vez:
+                self._session.cookies.clear()
+                self._auto_login_estado = (
+                    "login autônomo NÃO TENTADO — outro processo está fazendo login "
+                    "agora; nenhuma senha foi enviada"
                 )
-                if recusada:
-                    self._cred_bloqueado_ate = 0  # a trava em disco governa
-                    travar_credenciais(TRAVA_CREDENCIAL_RECUSADA)
-                else:
-                    self._cred_bloqueado_ate = _t.time() + CRED_COOLDOWN
-                    travar_credenciais()
-                if not self._auto_login_estado:
-                    self._auto_login_estado = (
-                        "o login autônomo (CPF+senha+TOTP) foi TENTADO e falhou depois "
-                        "do envio da senha (rede, SSO ou sessão não validada no painel); "
-                        "não é necessariamente a credencial. Aguarde a trava de 30 min "
-                        "ou regrave o cofre com abrir_cofre"
+                raise SessaoPJeExpirada(self._auto_login_estado)
+            import time as _t
+            self._session.cookies.clear()
+            # DESLIGADO ≠ FALHOU: não anunciar "o login automático falhou" quando ele
+            # sequer foi tentado — isso mandava investigar senha e relógio do Mac por
+            # um problema que era só a trava de habilitação ausente.
+            # O disco governa: é ele que o cofre regravado neutraliza. A marca em
+            # memória só vale de reserva, quando a gravação do arquivo falhou.
+            if os.path.exists(CRED_COOLDOWN_FILE) or os.path.exists(CRED_COOLDOWN_LOCAL):
+                bloqueado_ate = cred_bloqueado_ate()
+            else:
+                bloqueado_ate = getattr(self, "_cred_bloqueado_ate", 0)
+                marca = getattr(self, "_trava_mem_em", 0)
+                if any(os.path.exists(p) and os.path.getmtime(p) > marca for p in (
+                        os.path.expanduser(a) for a in
+                        ("~/.pje_senha", "~/.pje_usuario", "~/.pje_totp.secret"))):
+                    bloqueado_ate = 0
+            if _t.time() < bloqueado_ate:
+                restante = int((bloqueado_ate - _t.time()) // 60) + 1
+                permanente = restante > 24 * 60
+                prazo = ("até a credencial ser regravada" if permanente
+                         else f"por mais ~{restante} min")
+                saida = ("só cai ao regravar a credencial no cofre" if permanente
+                         else "a trava cai sozinha, ou some ao gravar credencial nova")
+                self._auto_login_estado = (
+                    f"login autônomo em trava de proteção {prazo} "
+                    f"após uma tentativa que falhou (evita bloqueio da conta no Keycloak); "
+                    f"{saida}"
+                )
+            else:
+                self._auto_login_estado = ""
+                if self.login_por_credenciais():
+                    self._cred_bloqueado_ate = 0
+                    destravar_credenciais()
+                    return True
+                # Só travar por 30 min se uma senha REALMENTE foi ao Keycloak. Faltar
+                # configuração ou estar desligado não gera tentativa — logo não há
+                # risco de bloqueio de conta e não faz sentido penalizar 30 min.
+                tentou_de_fato = not any(
+                    marca in self._auto_login_estado
+                    for marca in ("NÃO TENTADO", "DESLIGADO")
+                )
+                if tentou_de_fato:
+                    # Reenviar a cada 30 min uma credencial já RECUSADA (como fazia
+                    # o monitor agendado) é o caminho do bloqueio da conta. Recusa
+                    # de senha ou de TOTP trava até a credencial ser regravada;
+                    # falha de rede ou de formulário mantém a trava de 30 min.
+                    recusada = any(
+                        m in self._auto_login_estado
+                        for m in ("recusou o código TOTP", "recusados pelo Keycloak")
                     )
-                logger.warning(
-                    "Login por credenciais falhou; TRAVADO para proteger "
-                    "a conta contra bloqueio por tentativas no Keycloak."
-                )
+                    segundos = TRAVA_CREDENCIAL_RECUSADA if recusada else CRED_COOLDOWN
+                    # Recusa no SSO trava todos os tribunais do cofre; o resto,
+                    # só este endereço.
+                    gravou = travar_credenciais(segundos, local=not recusada)
+                    self._cred_bloqueado_ate = 0 if gravou else _t.time() + segundos
+                    self._trava_mem_em = _t.time()
+                    if not self._auto_login_estado:
+                        self._auto_login_estado = (
+                            "o login autônomo (CPF+senha+TOTP) foi TENTADO e falhou depois "
+                            "do envio da senha (rede, SSO ou sessão não validada no painel); "
+                            "não é necessariamente a credencial. Aguarde a trava de 30 min "
+                            "ou regrave o cofre com abrir_cofre"
+                        )
+                    logger.warning(
+                        "Login por credenciais falhou; TRAVADO para proteger "
+                        "a conta contra bloqueio por tentativas no Keycloak."
+                    )
 
         # Nenhum perfil do Chrome tem sessão REST viva. Isto é o MESMO problema
         # de uma sessão que morre no meio da rotina — por isso viaja pelo mesmo
@@ -929,7 +1084,7 @@ class PJeWebClient:
             if self._recuperar_sessao():
                 resp = self._session.request(method, url, **kwargs)
         else:
-            self._salvar_cache_cookies()
+            self._salvar_cache_cookies(so_se_meu=True)
         return resp
 
     # ------------------------------------------------------------
@@ -942,7 +1097,8 @@ class PJeWebClient:
         if resp.status_code not in (301, 302, 303, 307, 308):
             return False
         destino = (resp.headers.get("location") or "").lower()
-        return "openid-connect" in destino or "sso.cloud.pje.jus.br" in destino
+        return "openid-connect" in destino or "sso.cloud.pje.jus.br" in destino \
+            or "/login-actions/" in destino
 
     def _recuperar_sessao(self) -> bool:
         """Tenta restabelecer a sessão RELENDO os cookies do Chrome. Uma vez.
@@ -1007,7 +1163,7 @@ class PJeWebClient:
                 f"É falha do servidor, não da sessão. Nenhum dado foi lido — não "
                 f"conclua que a fila ou os autos estão vazios."
             )
-        self._salvar_cache_cookies()
+        self._salvar_cache_cookies(so_se_meu=True)
         return resp
 
     def _rest_json(self, method: str, url: str, **kwargs):
@@ -1251,7 +1407,7 @@ class PJeWebClient:
 
         abertos = []
         for u in urls:
-            if "listAutosDigitais.seam" not in u:
+            if "listAutosDigitais.seam" not in u or not u.startswith(BASE_URL + "/"):
                 continue
             idp = re.search(r"idProcesso=(\d+)", u)
             iti = re.search(r"idTaskInstance=(\d+)", u)
